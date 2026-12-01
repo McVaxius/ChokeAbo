@@ -38,14 +38,17 @@ internal sealed class ChokeFonts : IDisposable
     internal Exception? LoadException => handles.FirstOrDefault(h=>h.LoadException is not null)?.LoadException;
     internal unsafe void CheckGlyphs(IEnumerable<string> strings)
     {
-        for(var index=0; index<handles.Count; index++)
+        var required = strings.SelectMany(text => text).Where(character => !char.IsControl(character)).Distinct().Order().ToArray();
+        var missing = new List<string>();
+        for (var index = 0; index < handles.Count; index++)
         {
-            using var font=handles[index].Lock();
-            foreach(var text in strings)
-                foreach(var character in text.Where(c=>!char.IsControl(c)))
-                    if(ImGui.FindGlyphNoFallback(font.ImFont,character).Handle==null)
-                        throw new InvalidOperationException("Required UI glyph missing: U+"+((int)character).ToString("X4")+" in "+(UiFontRole)index);
+            using var font = handles[index].Lock();
+            foreach (var character in required)
+                if (ImGui.FindGlyphNoFallback(font.ImFont, character).Handle == null)
+                    missing.Add($"U+{(int)character:X4} in {(UiFontRole)index}");
         }
+        if (missing.Count > 0)
+            throw new InvalidOperationException("Required UI glyphs missing: " + string.Join(", ", missing));
     }
     internal IDisposable Push(UiFontRole role)
     {

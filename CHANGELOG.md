@@ -1,3 +1,8 @@
+2026-12-01 - 2.0.0.26 - Font startup recovery
+
+- Remove an unused black-circle glyph from required atlas coverage so it can no longer block the interface.
+- Report missing required glyphs by font role and atlas generation. Retry a failed font load or switch back to English from the recovery window.
+
 2026-11-28 - 2.0.0.24 - On-demand interface resources
 
 - **Reduced interface memory use while windows are closed.** The plugin loads fonts and backdrop resources when needed and releases them when the last window closes.

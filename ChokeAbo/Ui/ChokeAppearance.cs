@@ -33,7 +33,10 @@ internal sealed class ChokeAppearance : IDisposable
     private MaterialColorSettings? appliedColors;
     private MaterialColorSettings? appliedSavedColors;
     private int checkedGeneration = -1;
-    private bool fontIssueLogged;
+    private bool fontCoverageValid;
+    private Exception? reportedLoadError;
+    private Exception? fontCreationError;
+    private bool retryFonts;
     private MaterialUiSoundPlayer? uiSoundPlayer;
     private bool appliedSoundsMuted = true;
     private readonly Dictionary<Window, TitleBarButton> soundTitleButtons = new();
@@ -48,13 +51,10 @@ internal sealed class ChokeAppearance : IDisposable
         var language = UiText.Languages.Any(l => l.Code == plugin.Configuration.UiLanguage) ? plugin.Configuration.UiLanguage : "en";
         if (language != appliedLanguage)
         {
-            fonts?.Dispose();
-            fonts = null;
+            ReleaseFonts();
             text.Dispose();
             text = new(language, PushFont);
             appliedLanguage = language;
-            checkedGeneration = -1;
-            fontIssueLogged = false;
         }
         var savedColors = plugin.Configuration.UiColors ?? new MaterialColorSettings();
         if (savedColors != appliedSavedColors)
@@ -96,19 +96,29 @@ internal sealed class ChokeAppearance : IDisposable
             return;
         }
         shapedText ??= new(Plugin.TextureProvider);
-        if (fonts is null)
-        {
-            var atlas = Plugin.PluginInterface.UiBuilder.CreateFontAtlas(FontAtlasAutoRebuildMode.OnNewFrame, true,
-                "ChokeAbo UI");
-            fonts = new(atlas, text.GlyphRanges(), appliedLanguage, Plugin.PluginInterface.AssemblyLocation.DirectoryName!);
-        }
-        using var resources = text.Enter();
-        using var shaping = shapedText.Push();
-        if (fonts.Ready && checkedGeneration != fonts.Generation)
+        if (retryFonts)
+            ReleaseFonts();
+        if (fonts is null && fontCreationError is null)
         {
             try
             {
-                var generation = fonts.Generation;
+                var ranges = text.GlyphRanges();
+                var atlas = Plugin.PluginInterface.UiBuilder.CreateFontAtlas(FontAtlasAutoRebuildMode.OnNewFrame, true, "ChokeAbo UI");
+                fonts = new(atlas, ranges, appliedLanguage, Plugin.PluginInterface.AssemblyLocation.DirectoryName!);
+            }
+            catch (Exception ex)
+            {
+                fontCreationError = ex;
+            }
+        }
+        using var resources = text.Enter();
+        using var shaping = shapedText.Push();
+        if (fonts is { Ready: true } && checkedGeneration != fonts.Generation)
+        {
+            checkedGeneration = fonts.Generation;
+            fontCoverageValid = false;
+            try
+            {
                 foreach (var role in Enum.GetValues<UiFontRole>())
                     shapedText.Renderer.CheckGlyphs(text.RequiredText, ChokePresentation.AtlasHeight(role) * ImGuiHelpers.GlobalScale);
                 fonts.CheckGlyphs(text.RequiredText.Select(MaterialText.NativeGlyphText));
@@ -119,20 +129,25 @@ internal sealed class ChokeAppearance : IDisposable
                 languages.Replace(UiText.Languages.Select(l => new MaterialOption<string>(l.Code, l.Code,
                     l.Code == "hi" && !hindiAvailable ? "Hindi (unavailable)" : l.Name,
                     l.Code == "hi" && !hindiAvailable)).ToArray());
-                checkedGeneration = generation;
+                fontCoverageValid = true;
             }
             catch (Exception ex)
             {
-                if (!fontIssueLogged) { Plugin.Log.Error(ex, "[ChokeAbo] Required UI glyph coverage failed."); fontIssueLogged = true; }
+                Plugin.Log.Error(ex, $"[ChokeAbo] UI glyph coverage failed for {appliedLanguage}, atlas generation {checkedGeneration}.");
             }
         }
         using var palette = MaterialTheme.Push(theme, ImGuiHelpers.GlobalScale,
             plugin.Configuration.UiStylingEnabled ? MaterialStyleMode.ColorsOnly : MaterialStyleMode.Native);
         using var chrome = plugin.Configuration.UiStylingEnabled ? MaterialWindowChrome.Push() : default;
-        if (!fonts.Ready || checkedGeneration != fonts.Generation)
+        if (fonts is not { Ready: true } || checkedGeneration != fonts.Generation || !fontCoverageValid)
         {
             DisposeBackgroundGlass();
-            if (!fontIssueLogged && fonts.LoadException is { } error) { Plugin.Log.Error(error, "[ChokeAbo] Required UI fonts failed to load."); fontIssueLogged = true; }
+            var loadError = fontCreationError ?? fonts?.LoadException;
+            if (loadError is not null && !ReferenceEquals(loadError, reportedLoadError))
+            {
+                Plugin.Log.Error(loadError, $"[ChokeAbo] UI font load failed for {appliedLanguage}.");
+                reportedLoadError = loadError;
+            }
             ImGui.SetNextWindowSize(new Vector2(460 * ImGuiHelpers.GlobalScale, 0));
             fontStatusMotion.PreDraw("Choke-abo##FontStatus", null, null, reducedMotion: !plugin.Configuration.UiStylingEnabled,
                 prepareDecorations: plugin.Configuration.UiStylingEnabled ? fontStatusDecorations.Prepare : null);
@@ -146,11 +161,11 @@ internal sealed class ChokeAppearance : IDisposable
                 {
                     MaterialSkin.Backdrop();
                     if (plugin.Configuration.UiStylingEnabled) fontStatusDecorations.Paint();
-                    var failed = fonts.LoadException is not null || fontIssueLogged;
-                    ImGui.TextWrapped(appliedLanguage == "hi" && failed ? "Hindi UI fonts are unavailable. Use English to continue."
-                        : failed ? "UI fonts failed to load. See the plugin log." : "Loading UI fonts...");
-                    if (appliedLanguage == "hi" && failed && (ChokePresentation.IsMaterial
-                            ? UiGui.Button("Use English", display: "Use English") : ImGui.Button("Use English")))
+                    var failed = loadError is not null || fonts is { Ready: true } && checkedGeneration == fonts.Generation;
+                    ImGui.TextWrapped(failed ? "UI fonts failed to load. See the plugin log." : "Loading UI fonts...");
+                    if (failed && ImGui.Button("Retry fonts"))
+                        retryFonts = true;
+                    if (failed && appliedLanguage != "en" && ImGui.Button("Use English"))
                     {
                         plugin.Configuration.UiLanguage = "en";
                         plugin.Configuration.Save();
@@ -290,17 +305,25 @@ internal sealed class ChokeAppearance : IDisposable
 
     private void ReleaseWindowResources()
     {
-        if (fonts is null && shapedText is null) return;
+        if (fonts is null && shapedText is null && fontCreationError is null) return;
         imagePicker.Reset();
         DisposeBackgroundGlass();
         uiSoundPlayer?.Dispose();
         uiSoundPlayer = null;
-        fonts?.Dispose();
-        fonts = null;
+        ReleaseFonts();
         shapedText?.Dispose();
         shapedText = null;
+    }
+
+    private void ReleaseFonts()
+    {
+        fonts?.Dispose();
+        fonts = null;
         checkedGeneration = -1;
-        fontIssueLogged = false;
+        fontCoverageValid = false;
+        reportedLoadError = null;
+        fontCreationError = null;
+        retryFonts = false;
     }
 
     private bool LcarsActive => plugin.Configuration.UiStylingEnabled && plugin.Configuration.UiColors?.Mode == MaterialColorMode.Lcars;
