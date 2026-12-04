@@ -1,3 +1,7 @@
+## 2026-12-04 - DTR commands (2.0.0.27)
+
+- **Added DTR commands.** Use `/chokeabo dtron` or `/chokeabo dtroff` to show or hide this plugin's server info bar entry.
+
 2026-12-01 - 2.0.0.26 - Font startup recovery
 
 - Remove an unused black-circle glyph from required atlas coverage so it can no longer block the interface.

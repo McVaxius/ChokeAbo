@@ -239,6 +239,14 @@ public sealed class Plugin : IDalamudPlugin
     {
         if (Appearance.TryApplyCommand(arguments)) return;
         var a = arguments.Trim();
+        if (a.Equals("dtron", StringComparison.OrdinalIgnoreCase) ||
+            a.Equals("dtroff", StringComparison.OrdinalIgnoreCase))
+        {
+            Configuration.DtrBarEnabled = a.Equals("dtron", StringComparison.OrdinalIgnoreCase);
+            Configuration.Save();
+            UpdateDtrBar();
+            return;
+        }
         if (a.Equals("inspect forms", StringComparison.OrdinalIgnoreCase))
         {
             PopupCaptureRecorder.InspectFormDetails(out var message);
