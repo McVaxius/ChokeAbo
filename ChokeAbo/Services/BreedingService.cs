@@ -1647,9 +1647,11 @@ public sealed partial class BreedingService
         var coupling = (FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase*)Plugin.GameGui.GetAddonByName("ChocoboBreedCoupling").Address;
         var node = confirm->GetTextNodeById(2);
         if (confirm->BlockedParentId != coupling->Id || node == null) return false;
-        var text = Dalamud.Game.Text.SeStringHandling.SeString.Parse(node->NodeText.AsSpan()).TextValue;
+        var text = Dalamud.Game.Text.SeStringHandling.SeString.Parse(node->NodeText.AsSpan()).TextValue.ReplaceLineEndings("\n");
         return text == FormattableString.Invariant($"Proceed with the covering for {fee:N0} gil?") ||
-            text == FormattableString.Invariant($"Proceed with the covering for {fee} gil?");
+            text == FormattableString.Invariant($"Proceed with the covering for {fee} gil?") ||
+            text == FormattableString.Invariant($"确定开始配种吗？\n配种专用的陆行鸟会在配种结束后离开。\n配种费用：{fee:N0}\uE049") ||
+            text == FormattableString.Invariant($"确定开始配种吗？\n配种专用的陆行鸟会在配种结束后离开。\n配种费用：{fee}\uE049");
     }
 
     private unsafe bool TryReadSelectedCovering(BreedingCharacterState state, out uint fee)
@@ -1670,7 +1672,8 @@ public sealed partial class BreedingService
         if (!Matches(primary) || !Matches(partner)) return false;
         var feeNode = addon->GetTextNodeById(21);
         var label = addon->GetTextNodeById(20);
-        if (feeNode == null || label == null || !feeNode->IsVisible() || label->NodeText.ToString() != "Covering Fee") return false;
+        if (feeNode == null || label == null || !feeNode->IsVisible() || label->NodeText.ToString() !=
+            Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRow(9020).Text.ExtractText()) return false;
         var feeText = Dalamud.Game.Text.SeStringHandling.SeString.Parse(feeNode->NodeText.AsSpan()).TextValue;
         return feeText.EndsWith('\uE049') && uint.TryParse(feeText[..^1].Replace(",", ""), out fee) && fee != 0;
     }
@@ -1695,7 +1698,8 @@ public sealed partial class BreedingService
             current.ActionEvidenceAtUtc = DateTime.MinValue;
         });
         log.Information($"[ChokeAbo][Native] Covering selected stock verified: items={state.PrimarySelection!.ItemId}/{state.PartnerSelection!.ItemId}; fee={fee}; reserve={state.GilReserve}.");
-        if (GameHelpers.TryClickNativeButton("ChocoboBreedCoupling", "Commence", 28)) return true;
+        var commenceLabel = Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRow(9026).Text.ExtractText();
+        if (GameHelpers.TryClickNativeButton("ChocoboBreedCoupling", commenceLabel, 28)) return true;
         characterStateService.SaveCurrent(current => { current.ActionBaseline = null; current.ActionEvidenceAtUtc = DateTime.UtcNow; });
         return false;
     }
@@ -1712,10 +1716,13 @@ public sealed partial class BreedingService
         // confirmation to the words currently displayed, including random names.
         var firstWord = PopupCaptureRecorder.GetNodeText(namingAddon->GetNodeById(5)).Trim();
         var secondWord = PopupCaptureRecorder.GetNodeText(namingAddon->GetNodeById(8)).Trim();
+        var promptNode = dialog->GetTextNodeById(2);
         if (string.IsNullOrWhiteSpace(firstWord) || string.IsNullOrWhiteSpace(secondWord) ||
-            dialog->BlockedParentId != namingAddon->Id ||
-            dialog->GetTextNodeById(2) == null ||
-            dialog->GetTextNodeById(2)->NodeText.ToString() != $"Register the race chocobo {firstWord} {secondWord}?") return false;
+            dialog->BlockedParentId != namingAddon->Id || promptNode == null) return false;
+        var prompt = promptNode->NodeText.ToString();
+        if (prompt != $"Register the race chocobo {firstWord} {secondWord}?" &&
+            prompt != $"确定要将“{firstWord}{secondWord}”登记为竞赛陆行鸟吗？" &&
+            prompt != $"确定要将“{firstWord} {secondWord}”登记为竞赛陆行鸟吗？") return false;
         if (!ChocoboInventoryModel.Enumerate(inventoryService).Any(item => item.ItemId == form.ItemId &&
             (int)item.Container == form.Container && item.Slot == form.Slot && item.Quantity == form.Quantity)) return false;
         characterStateService.SaveCurrent(current => current.ActionRequestedAtUtc = DateTime.UtcNow);
@@ -1733,7 +1740,9 @@ public sealed partial class BreedingService
         var text = System.Text.RegularExpressions.Regex.Replace(
             Dalamud.Game.Text.SeStringHandling.SeString.Parse(node->NodeText.AsSpan()).TextValue, @"\s+", " ").Trim();
         return text.StartsWith("Retire ", StringComparison.Ordinal) &&
-            text.EndsWith("※Retired chocobos cannot be re-registered as race chocobos.", StringComparison.Ordinal);
+            text.EndsWith("※Retired chocobos cannot be re-registered as race chocobos.", StringComparison.Ordinal)
+            || text.StartsWith("确定要让", StringComparison.Ordinal) &&
+            text.EndsWith("退役吗？ 一旦退役，就无法再次登记为竞赛陆行鸟。", StringComparison.Ordinal);
     }
 
     private void StartRequiredSupplyPurchase(BreedingCharacterState state)
@@ -1992,7 +2001,8 @@ public sealed partial class BreedingService
         if (state.ExecutionOwner == BreedingExecutionOwner.Target &&
             state.ActionBaseline?.ItemId is >= ChocoboInventoryModel.FirstRetiredItemId and <= ChocoboInventoryModel.LastRetiredItemId &&
             Plugin.TargetManager.Target?.BaseId == 1010465 &&
-            GameHelpers.TrySelectNativeListEntry("SelectString", "No, not yet! I am not ready to say good-bye!", () => { }))
+            GameHelpers.TrySelectNativeListEntry("SelectString", null, () => { },
+                matches: label => label is "No, not yet! I am not ready to say good-bye!" or "取消"))
             return;
         if (state.ExecutionOwner == BreedingExecutionOwner.Target && state.ActionBaseline == null &&
             IsRetirementConfirmationVisible())

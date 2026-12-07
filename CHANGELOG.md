@@ -1,3 +1,7 @@
+## 2026-12-07 - CN chocobo confirmations (2.0.0.28)
+
+- **Fixed CN chocobo prompts.** ChokeAbo recognizes localized covering, registration and retirement prompts and uses the game's Yes and No buttons directly.
+
 ## 2026-12-04 - DTR commands (2.0.0.27)
 
 - **Added DTR commands.** Use `/chokeabo dtron` or `/chokeabo dtroff` to show or hide this plugin's server info bar entry.

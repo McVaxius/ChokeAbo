@@ -217,6 +217,13 @@ public static class GameHelpers
         if (handle.IsNull || !handle.IsVisible || !handle.IsReady) return false;
         var addon = (AtkUnitBase*)handle.Address;
         if (addon->UldManager.NodeListCount > 512) return false;
+        AtkComponentButton* expectedButton = null;
+        if (addonName == "SelectYesno" && label is ("Yes" or "No"))
+        {
+            var confirmation = (AddonSelectYesno*)addon;
+            expectedButton = label == "Yes" ? confirmation->YesButton : confirmation->NoButton;
+            if (expectedButton == null) return false;
+        }
         AtkEvent* selected = null;
         uint selectedNode = 0;
         for (var i = 0; i < addon->UldManager.NodeListCount; ++i)
@@ -227,8 +234,8 @@ public static class GameHelpers
             var component = node->GetAsAtkComponentNode()->Component;
             if (component == null || component->GetComponentType() is not (ComponentType.Button or ComponentType.RadioButton)) continue;
             var button = (AtkComponentButton*)component;
-            if (!button->IsEnabled || label != null &&
-                (button->ButtonTextNode == null || button->ButtonTextNode->NodeText.ToString().Trim() != label)) continue;
+            if (!button->IsEnabled || (expectedButton != null ? button != expectedButton : label != null &&
+                (button->ButtonTextNode == null || button->ButtonTextNode->NodeText.ToString().Trim() != label))) continue;
             var count = 0;
             for (var evt = node->AtkEventManager.Event; evt != null && count++ < 32; evt = evt->NextEvent)
             {
