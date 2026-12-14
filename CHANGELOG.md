@@ -1,3 +1,7 @@
+## 2026-12-14 - Localized chocobo breeding (2.0.0.30)
+
+- **Fixed chocobo breeding on translated clients.** ChokeAbo reads registration, retirement, covering and adoption menu text from the game, including on global clients using a Traditional Chinese text patch.
+
 ## 2026-12-07 - CN chocobo confirmations (2.0.0.28)
 
 - **Fixed CN chocobo prompts.** ChokeAbo recognizes localized covering, registration and retirement prompts and uses the game's Yes and No buttons directly.

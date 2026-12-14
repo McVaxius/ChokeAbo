@@ -1,4 +1,7 @@
 using Dalamud.Plugin.Services;
+using Lumina.Excel;
+using System.Globalization;
+using Addon = Lumina.Excel.Sheets.Addon;
 
 namespace ChokeAbo.Services;
 
@@ -1128,7 +1131,7 @@ public sealed partial class BreedingService
         if (current.Phase == BreedingPhase.AdoptionPendingCapture && UpdateAdoption(current)) return;
         if (current.Phase == BreedingPhase.RegistrationPendingCapture && !nativeRegistrationMenuSelected &&
             current.PrimarySelection != null && Plugin.TargetManager.Target?.BaseId == 1010465 &&
-            GameHelpers.TrySelectNativeListEntry("SelectIconString", "Race Chocobo Registration", () => { }, observedNodeId: 3))
+            GameHelpers.TrySelectNativeListEntry("SelectIconString", ChocoboMenuLabel(721126), () => { }, observedNodeId: 3))
         {
             nativeRegistrationMenuSelected = true;
             nativeInteractionAt = DateTime.UtcNow;
@@ -1195,7 +1198,7 @@ public sealed partial class BreedingService
             if (nativeCoveringSelectedParents < 2 && nativeContextOpened && parent != null && context != null &&
                 context->TargetInventoryId == parent.InventoryType && context->TargetInventorySlotId == parent.Slot &&
                 GameHelpers.IsAddonVisible("ContextMenu") &&
-                GameHelpers.TrySelectNativeListEntry("ContextMenu", "Select Stock", () => { }, observedNodeId: 2))
+                GameHelpers.TrySelectNativeListEntry("ContextMenu", AddonLabel(9030), () => { }, observedNodeId: 2))
             {
                 ++nativeCoveringSelectedParents;
                 nativeContextOpened = false;
@@ -1270,7 +1273,7 @@ public sealed partial class BreedingService
         }
         if (current.Phase == BreedingPhase.CoveringPendingCapture && !nativeCoveringMenuSelected &&
             Plugin.TargetManager.Target?.BaseId == 1010472 &&
-            GameHelpers.TrySelectNativeListEntry("SelectIconString", "Chocobo Covering", () => { }, observedNodeId: 3))
+            GameHelpers.TrySelectNativeListEntry("SelectIconString", ChocoboMenuLabel(721131), () => { }, observedNodeId: 3))
         {
             nativeCoveringMenuSelected = true;
             nativeInteractionAt = DateTime.UtcNow;
@@ -1354,7 +1357,7 @@ public sealed partial class BreedingService
                 return;
             }
             if (Plugin.TargetManager.Target?.BaseId == 1010465 &&
-                GameHelpers.TrySelectNativeListEntry("SelectIconString", "Retiring a Race Chocobo", () => { }))
+                GameHelpers.TrySelectNativeListEntry("SelectIconString", ChocoboMenuLabel(721128), () => { }))
             {
                 nativeRetirementMenuSelected = true;
                 nativeInteractionAt = DateTime.UtcNow;
@@ -1397,11 +1400,11 @@ public sealed partial class BreedingService
             var acted = nativeNameStage switch
             {
                 0 or 3 => GameHelpers.TrySelectNativeListEntry("ChocoboBreedNamingList", null, () => { }, randomize: true, observedNodeId: 8),
-                1 or 4 => GameHelpers.TryClickNativeButton("ChocoboBreedNamingList", "OK"),
+                1 or 4 => GameHelpers.TryClickNativeButton("ChocoboBreedNamingList", AddonLabel(1)),
                 2 => !GameHelpers.IsAddonVisible("ChocoboBreedNamingList") &&
                     GameHelpers.TryClickNativeButton("ChocoboBreedNaming", null, 8),
                 5 => !GameHelpers.IsAddonVisible("ChocoboBreedNamingList") &&
-                    GameHelpers.TryClickNativeButton("ChocoboBreedNaming", "OK"),
+                    GameHelpers.TryClickNativeButton("ChocoboBreedNaming", AddonLabel(1)),
                 6 => TryConfirmRegistration(current),
                 _ => false,
             };
@@ -1513,8 +1516,8 @@ public sealed partial class BreedingService
                 nativeBreederTravelStarted = GameHelpers.TryTravelToChocoboSquare();
             return;
         }
-        var npcName = current.Phase == BreedingPhase.PurchasingSupplies ? "Tack & Feed Trader"
-            : Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.ENpcResident>().GetRow(nativeTutorial ? 1010464u : 1010465u).Singular.ToString();
+        var npcId = current.Phase == BreedingPhase.PurchasingSupplies ? 1010488u : nativeTutorial ? 1010464u : 1010465u;
+        var npcName = Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.ENpcResident>().GetRow(npcId).Singular.ExtractText();
         if (!GameHelpers.IsNearObject(npcName))
         {
             if (!GameHelpers.IsMovementRunning()) GameHelpers.TryMoveCloseTo(npcName, 3);
@@ -1596,7 +1599,7 @@ public sealed partial class BreedingService
         { Block("Collection requires the existing eligible covering, its retained-parent pedigree and exactly one Proof of Covering."); return true; }
         var pedigree = Math.Min(9, parentForm.Pedigree + 1);
         if (Plugin.TargetManager.Target?.BaseId == 1010472 &&
-            GameHelpers.TrySelectNativeListEntry("SelectIconString", "Fledgling Adoption", () =>
+            GameHelpers.TrySelectNativeListEntry("SelectIconString", ChocoboMenuLabel(721132), () =>
                 characterStateService.SaveCurrent(current =>
                 {
                     current.CollectionBaseline = new CollectionEvidence
@@ -1648,10 +1651,16 @@ public sealed partial class BreedingService
         var node = confirm->GetTextNodeById(2);
         if (confirm->BlockedParentId != coupling->Id || node == null) return false;
         var text = Dalamud.Game.Text.SeStringHandling.SeString.Parse(node->NodeText.AsSpan()).TextValue.ReplaceLineEndings("\n");
+        const string priceParameter = "<kilo(lnum1,\\,)>";
+        var label = Plugin.DataManager.GetExcelSheet<Addon>().GetRow(9031).Text.ToMacroString()
+            .Replace("<br>", "\n", StringComparison.Ordinal);
         return text == FormattableString.Invariant($"Proceed with the covering for {fee:N0} gil?") ||
             text == FormattableString.Invariant($"Proceed with the covering for {fee} gil?") ||
             text == FormattableString.Invariant($"确定开始配种吗？\n配种专用的陆行鸟会在配种结束后离开。\n配种费用：{fee:N0}\uE049") ||
-            text == FormattableString.Invariant($"确定开始配种吗？\n配种专用的陆行鸟会在配种结束后离开。\n配种费用：{fee}\uE049");
+            text == FormattableString.Invariant($"确定开始配种吗？\n配种专用的陆行鸟会在配种结束后离开。\n配种费用：{fee}\uE049") ||
+            (label.Contains(priceParameter, StringComparison.Ordinal) &&
+             (text == label.Replace(priceParameter, fee.ToString("N0", CultureInfo.InvariantCulture), StringComparison.Ordinal) ||
+              text == label.Replace(priceParameter, fee.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)));
     }
 
     private unsafe bool TryReadSelectedCovering(BreedingCharacterState state, out uint fee)
@@ -1673,7 +1682,7 @@ public sealed partial class BreedingService
         var feeNode = addon->GetTextNodeById(21);
         var label = addon->GetTextNodeById(20);
         if (feeNode == null || label == null || !feeNode->IsVisible() || label->NodeText.ToString() !=
-            Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRow(9020).Text.ExtractText()) return false;
+            AddonLabel(9020)) return false;
         var feeText = Dalamud.Game.Text.SeStringHandling.SeString.Parse(feeNode->NodeText.AsSpan()).TextValue;
         return feeText.EndsWith('\uE049') && uint.TryParse(feeText[..^1].Replace(",", ""), out fee) && fee != 0;
     }
@@ -1698,8 +1707,7 @@ public sealed partial class BreedingService
             current.ActionEvidenceAtUtc = DateTime.MinValue;
         });
         log.Information($"[ChokeAbo][Native] Covering selected stock verified: items={state.PrimarySelection!.ItemId}/{state.PartnerSelection!.ItemId}; fee={fee}; reserve={state.GilReserve}.");
-        var commenceLabel = Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRow(9026).Text.ExtractText();
-        if (GameHelpers.TryClickNativeButton("ChocoboBreedCoupling", commenceLabel, 28)) return true;
+        if (GameHelpers.TryClickNativeButton("ChocoboBreedCoupling", AddonLabel(9026), 28)) return true;
         characterStateService.SaveCurrent(current => { current.ActionBaseline = null; current.ActionEvidenceAtUtc = DateTime.UtcNow; });
         return false;
     }
@@ -1722,12 +1730,27 @@ public sealed partial class BreedingService
         var prompt = promptNode->NodeText.ToString();
         if (prompt != $"Register the race chocobo {firstWord} {secondWord}?" &&
             prompt != $"确定要将“{firstWord}{secondWord}”登记为竞赛陆行鸟吗？" &&
-            prompt != $"确定要将“{firstWord} {secondWord}”登记为竞赛陆行鸟吗？") return false;
+            prompt != $"确定要将“{firstWord} {secondWord}”登记为竞赛陆行鸟吗？" &&
+            !MatchesRegistrationLabel(prompt, firstWord, secondWord)) return false;
         if (!ChocoboInventoryModel.Enumerate(inventoryService).Any(item => item.ItemId == form.ItemId &&
             (int)item.Container == form.Container && item.Slot == form.Slot && item.Quantity == form.Quantity)) return false;
         characterStateService.SaveCurrent(current => current.ActionRequestedAtUtc = DateTime.UtcNow);
         return GameHelpers.TryClickNativeButton("SelectYesno", "Yes");
     }
+
+    private static bool MatchesRegistrationLabel(string prompt, string first, string second)
+    {
+        const string nameParameter = "<head(lstr1)>";
+        var label = Plugin.DataManager.GetExcelSheet<Addon>().GetRowOrDefault(9070)?.Text.ToMacroString();
+        return label != null && label.Contains(nameParameter, StringComparison.Ordinal)
+            && (prompt == label.Replace(nameParameter, first + " " + second, StringComparison.Ordinal)
+                || prompt == label.Replace(nameParameter, first + second, StringComparison.Ordinal));
+    }
+
+    private static string AddonLabel(uint row) => Plugin.DataManager.GetExcelSheet<Addon>().GetRow(row).Text.ExtractText();
+
+    private static string ChocoboMenuLabel(uint row)
+        => Plugin.DataManager.GetExcelSheet<RawRow>(name: "CustomTalk").GetRow(row).ReadStringColumn(64).ExtractText();
 
     private static unsafe bool IsRetirementConfirmationVisible()
     {
@@ -1739,10 +1762,18 @@ public sealed partial class BreedingService
         if (node == null) return false;
         var text = System.Text.RegularExpressions.Regex.Replace(
             Dalamud.Game.Text.SeStringHandling.SeString.Parse(node->NodeText.AsSpan()).TextValue, @"\s+", " ").Trim();
+        var label = Plugin.DataManager.GetExcelSheet<RawRow>(name: "custom/002/CmnGscChocoboRaceRetire_00232")
+            .GetRow(1).ReadStringColumn(1).ToMacroString().Replace("<br>", " ", StringComparison.Ordinal);
+        var nameParameter = label.IndexOf("<string(lstr1)>", StringComparison.Ordinal);
+        var suffixStart = nameParameter + "<string(lstr1)>".Length;
         return text.StartsWith("Retire ", StringComparison.Ordinal) &&
             text.EndsWith("※Retired chocobos cannot be re-registered as race chocobos.", StringComparison.Ordinal)
             || text.StartsWith("确定要让", StringComparison.Ordinal) &&
-            text.EndsWith("退役吗？ 一旦退役，就无法再次登记为竞赛陆行鸟。", StringComparison.Ordinal);
+            text.EndsWith("退役吗？ 一旦退役，就无法再次登记为竞赛陆行鸟。", StringComparison.Ordinal)
+            || (nameParameter >= 0 && suffixStart < label.Length &&
+                text.Length > nameParameter + (label.Length - suffixStart) &&
+                text.StartsWith(label[..nameParameter], StringComparison.Ordinal) &&
+                text.EndsWith(label[suffixStart..], StringComparison.Ordinal));
     }
 
     private void StartRequiredSupplyPurchase(BreedingCharacterState state)
@@ -1983,7 +2014,7 @@ public sealed partial class BreedingService
             GameHelpers.IsAddonVisible("ChocoboBreedCoupling"))
         {
             InspectNativeState?.Invoke();
-            GameHelpers.TryClickNativeButton("ChocoboBreedCoupling", "Cancel", 29);
+            GameHelpers.TryClickNativeButton("ChocoboBreedCoupling", AddonLabel(9027), 29);
             return;
         }
         if (state.ExecutionOwner == BreedingExecutionOwner.Target && state.RequiredPurchaseItemId != 0 &&
@@ -2022,7 +2053,7 @@ public sealed partial class BreedingService
         if (state.PrimarySelection == null && !ownsTrainerFeed) return;
         if (ownsTrainerFeed && GameHelpers.IsAddonVisible("ChocoboBreedTraining"))
         {
-            GameHelpers.TryClickNativeButton("ChocoboBreedTraining", "Cancel");
+            GameHelpers.TryClickNativeButton("ChocoboBreedTraining", AddonLabel(9037));
             return;
         }
         if (state.ActionBaseline == null)
