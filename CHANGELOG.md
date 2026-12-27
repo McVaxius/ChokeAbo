@@ -1,4 +1,4 @@
-## 2026-12-26 - Compact training workspace (2.0.0.31)
+## 2026-12-26 - 2.0.0.31 - Compact training workspace
 
 - **Updated the training workspace.** Progression and stock share the overview. Training and feed purchases open from one section with the planned sessions visible in its header.
 - **Updated Popup Capture.** The four capture actions use two columns when there is room. Open Folder stays below them.
