@@ -116,19 +116,19 @@ public sealed class MainWindow : Window, IDisposable
     {
         var cfg = plugin.Configuration;
 
-        DrawHeader();
+        using var controls = MaterialControls.Push(MaterialControlContext.Toolbar);
 
         var enabled = cfg.PluginEnabled;
-        if (UiGui.Toggle("Enabled", ref enabled))
+        if (UiGui.Checkbox("Enabled", ref enabled))
         {
             cfg.PluginEnabled = enabled;
             cfg.Save();
             plugin.UpdateDtrBar();
         }
 
-        UiGui.SameLineIfFits(UiGui.ToggleWidth("DTR Bar"));
+        UiGui.SameLineIfFits(UiGui.CheckboxWidth("DTR Bar"));
         var dtr = cfg.DtrBarEnabled;
-        if (UiGui.Toggle("DTR Bar", ref dtr))
+        if (UiGui.Checkbox("DTR Bar", ref dtr))
         {
             cfg.DtrBarEnabled = dtr;
             cfg.Save();
@@ -147,12 +147,19 @@ public sealed class MainWindow : Window, IDisposable
         if (UiGui.Button("Status to chat", icon: MaterialIcon.Info))
             plugin.PrintStatus(BuildStatusLine(snapshot, plannedSessions));
 
+        UiGui.SameLineIfFits(UiGui.ButtonWidth("Ko-fi", MaterialIcon.Heart));
+        if (UiGui.Button("Ko-fi", icon: MaterialIcon.Heart))
+            Process.Start(new ProcessStartInfo { FileName = PluginInfo.SupportUrl, UseShellExecute = true });
+        if (ImGui.IsItemHovered())
+            UiGui.SetTooltip("Support on Ko-fi");
+
         DrawProgressionOverview(snapshot);
         ImGui.Spacing();
-        if (!UiGui.CollapsingHeader("Manual training and feed purchases"))
+        var planSummary = UiText.F("Planned trainings this cycle: {0}", plannedSessions);
+        if (snapshot.IsLoaded)
+            planSummary += "  ·  " + UiText.F("Session cap: {0}", snapshot.SessionsAvailable);
+        if (!UiGui.CollapsingHeader("Manual training and feed purchases", planSummary))
             return;
-        UiGui.TextWrapped("Plan training sessions, use feed already in inventory, and buy the remaining feed in one visit.");
-        UiGui.TextColored(MaterialTheme.Current.Colors.Secondary, chocoboStatsService.StatusText);
 
         if (snapshot.IsLoaded && plannedSessions > snapshot.SessionsAvailable)
         {
@@ -161,44 +168,13 @@ public sealed class MainWindow : Window, IDisposable
                 UiText.Interpolated($"Planned trainings exceed sessions available: {plannedSessions}/{snapshot.SessionsAvailable}. Extra planned trainings will not fit this cycle."));
         }
 
-        ImGui.Separator();
-        DrawCompactWorkspace(cfg, snapshot, projected, purchasePlan, plannedSessions);
-    }
+        using (var training = new ChokePanel("##TrainingPresentation", padding: 10))
+            if (training.Visible)
+                DrawPlanEditor(cfg, snapshot, projected, purchasePlan);
 
-    private void DrawHeader()
-    {
-        var cfg = plugin.Configuration; var scale = MaterialTheme.Metrics.Scale;
-        if (MaterialTheme.Current.IsLcars)
-        {
-            using (UiText.Font(cfg.UiCompact ? UiFontRole.CompactTitle : UiFontRole.Title)) MaterialLcars.Header(PluginInfo.DisplayName);
-            UiGui.TextColored(MaterialTheme.Current.Colors.OnSurfaceVariant, "FFXIV Dalamud Plugin");
-            if (UiGui.Button("Ko-fi", new Vector2(0, 0), MaterialIcon.Heart, UiText.T("Support on Ko-fi")))
-                Process.Start(new ProcessStartInfo { FileName = PluginInfo.SupportUrl, UseShellExecute = true });
-            return;
-        }
-        var start = ImGui.GetCursorScreenPos();
-        var window = ImGuiP.GetCurrentWindow();
-        var width = Math.Min(ImGui.GetContentRegionAvail().X, window.InnerRect.Max.X - window.InnerRect.Min.X - 2 * window.WindowPadding.X);
-        var titleOffset = (cfg.UiCompact ? 56 : 66) * scale;
-        ChokePresentation.Brand(start, (cfg.UiCompact ? 44 : 52) * scale);
-        ImGui.SetCursorScreenPos(start + new Vector2(titleOffset, 0));
-        using (UiText.Font(cfg.UiCompact ? UiFontRole.CompactTitle : UiFontRole.Title)) MaterialText.Text(PluginInfo.DisplayName);
-        var titleRight = ImGui.GetItemRectMax().X;
-        var titleGroupWidth = titleRight - start.X;
-        ImGui.SetCursorScreenPos(start + new Vector2(titleOffset, (cfg.UiCompact ? 34 : 40) * scale));
-        UiGui.TextColored(MaterialTheme.Current.Colors.OnSurfaceVariant, "FFXIV Dalamud Plugin");
-        var subtitleBottom = ImGui.GetItemRectMax().Y;
-        var kofiWidth = UiGui.ButtonWidth("Support on Ko-fi", MaterialIcon.Heart);
-        var tools = kofiWidth;
-        var right = width >= titleGroupWidth + tools + 24 * scale;
-        var rowTop = right ? start.Y + 5 * scale : subtitleBottom + 12 * scale;
-        var height = ChokePresentation.ControlHeight * scale;
-        ImGui.SetCursorScreenPos(new Vector2(right ? start.X + width - tools : start.X, rowTop + Math.Max(0, (height - ImGui.GetFrameHeight()) * .5f)));
-        if (UiGui.Button("Ko-fi", new Vector2(0, 0), MaterialIcon.Heart, UiText.T("Support on Ko-fi")))
-            Process.Start(new ProcessStartInfo { FileName = PluginInfo.SupportUrl, UseShellExecute = true });
-        ImGui.SetCursorScreenPos(new Vector2(start.X, Math.Max(start.Y + (cfg.UiCompact ? 68 : 82) * scale,
-            ImGui.GetItemRectMax().Y + 12 * scale)));
-        ImGui.Separator();
+        using (var purchase = new ChokePanel("##PurchasePresentation", padding: 10))
+            if (purchase.Visible)
+                DrawPurchasePlan(purchasePlan);
     }
 
     private void RunProgressionCommandFromUi(string action)
@@ -238,145 +214,132 @@ public sealed class MainWindow : Window, IDisposable
         var state = plugin.CharacterStateService.GetCurrent();
         var status = progressionStatus!;
         var scale = MaterialTheme.Metrics.Scale;
-        using (var panel = new ChokePanel("##ProgressionPresentation"))
+        var available = ImGui.GetContentRegionAvail().X;
+        var gap = ImGui.GetStyle().ItemSpacing.X;
+        var progressionWidth = MathF.Floor((available - gap) * .58f);
+        var paired = progressionWidth >= 380 * scale && available - progressionWidth - gap >= 250 * scale;
+        ImGui.BeginGroup();
+        DrawProgressionCard(snapshot, state, status, now, paired ? progressionWidth : available);
+        ImGui.EndGroup();
+        if (paired)
+            ImGui.SameLine();
+        DrawBreedingStock(paired ? available - progressionWidth - gap : available);
+    }
+
+    private void DrawProgressionCard(ChocoboTrainingSnapshot snapshot, BreedingCharacterState state, TargetCycleStatus status, DateTime now, float width)
+    {
+        using var panel = new ChokePanel("##ProgressionPresentation", width, padding: 10);
+        if (!panel.Visible)
+            return;
+
+        UiGui.Text("Chocobo progression");
+        var phase = UiText.T(state.Phase == BreedingPhase.Paused ? "Paused" : DescribePhase(state, status));
+        RightAlignIfFits(MaterialText.Measure(phase).X);
+        MaterialText.TextColored(MaterialTheme.Current.Colors.Secondary, phase);
+        if (ImGui.IsItemHovered())
+            UiGui.SetTooltip(DescribePhase(state, status));
+
+        using (var action = new MaterialStyleScope())
         {
-            if (panel.Visible)
-            {
-                var origin = ImGui.GetCursorScreenPos();
-                var headerWidth = ImGui.GetContentRegionAvail().X;
-                var settingsWidth = UiGui.ButtonWidth("Open VERMAXION settings", MaterialIcon.ExternalLink);
-                var inlineSettings = headerWidth >= settingsWidth + 440 * scale;
-                ChokePresentation.Brand(origin, 48 * scale);
-                ImGui.SetCursorScreenPos(origin + new Vector2(58 * scale, 0));
-                using (UiText.Font(ChokePresentation.Compact ? UiFontRole.CompactPaneHeading : UiFontRole.PaneHeading))
-                    if (MaterialTheme.Current.IsLcars || MaterialTheme.Current.IsCyberpunk)
-                        MaterialSkin.Heading(MaterialTheme.Current.IsCyberpunk ? UiText.T("Chocobo progression").ToUpper(UiText.Current.Culture) : UiText.T("Chocobo progression"));
-                    else UiGui.Text("Chocobo progression");
-                var subtitleTop = origin.Y + 32 * scale;
-                if (MaterialTheme.Current.IsCyberpunk)
-                    subtitleTop = Math.Max(subtitleTop, ImGui.GetItemRectMax().Y + ImGui.GetStyle().ItemSpacing.Y);
-                ImGui.SetCursorScreenPos(new Vector2(origin.X + 58 * scale, subtitleTop));
-                ImGui.PushTextWrapPos(inlineSettings ? ImGui.GetCursorPosX() + headerWidth - 58 * scale - settingsWidth - 15 * scale : 0);
-                MaterialText.TextColored(MaterialTheme.Current.Colors.OnSurfaceVariant, UiText.T("VERMAXION owns progression settings. Choke-abo carries out feeding and breeding."));
-                ImGui.PopTextWrapPos();
-                var headerBottom = ImGui.GetCursorScreenPos().Y;
-                if (inlineSettings) ImGui.SetCursorScreenPos(origin + new Vector2(headerWidth - settingsWidth, 10 * scale));
-                else ImGui.Spacing();
-                if (UiGui.Button("Open VERMAXION settings", icon: MaterialIcon.ExternalLink))
-                    Plugin.CommandManager.ProcessCommand("/vmx chocobo settings");
-                if (inlineSettings) ImGui.SetCursorScreenPos(new Vector2(origin.X, Math.Max(headerBottom, ImGui.GetItemRectMax().Y + ImGui.GetStyle().ItemSpacing.Y)));
-                ImGui.Spacing();
-                var actionWidth = Math.Max(90 * scale, MathF.Floor((ImGui.GetContentRegionAvail().X - 2 * ImGui.GetStyle().ItemSpacing.X) / 3));
-                var wide = ImGui.GetContentRegionAvail().X >= 3 * Math.Max(UiGui.ButtonWidth("Resume", MaterialIcon.Play), Math.Max(UiGui.ButtonWidth("Pause", MaterialIcon.Pause), UiGui.ButtonWidth("Stop", MaterialIcon.Stop))) + 2 * ImGui.GetStyle().ItemSpacing.X;
-                using (var action = new MaterialStyleScope())
-                {
-                    action.Color(ImGuiCol.Button, MaterialTheme.Current.Colors.Primary); action.Color(ImGuiCol.Text, MaterialTheme.Current.Colors.OnPrimary);
-                    if (UiGui.Button("Resume##Progression", new Vector2(wide ? actionWidth : -1, 0), MaterialIcon.Play))
-                        RunProgressionCommandFromUi("resume");
-                }
-                if (wide) ImGui.SameLine();
-                if (UiGui.Button("Pause##Progression", new Vector2(wide ? actionWidth : -1, 0), MaterialIcon.Pause))
-                    RunProgressionCommandFromUi("pause");
-                if (wide) ImGui.SameLine();
-                if (UiGui.Button("Stop##Progression", new Vector2(wide ? actionWidth : -1, 0), MaterialIcon.Stop))
-                    StopProgressionFromUi();
-                ImGui.Spacing();
-                var originalRoot = ImGui.GetID("");
-                using (var summary = new ChokePanel("##ProgressionSummaryPresentation", padding: ChokePresentation.Compact ? 8 : 12))
-                {
-                    using var summaryStyle = new MaterialStyleScope();
-                    summaryStyle.Style(ImGuiStyleVar.CellPadding, new Vector2(ChokePresentation.Compact ? 8 : 10, ChokePresentation.Compact ? 5 : 7) * scale);
-                    if (summary.Visible && ImGui.BeginTable("##ProgressionSummary", 4, ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.PadOuterX))
-                    {
-                        ImGui.TableSetupColumn("##left-label", ImGuiTableColumnFlags.WidthStretch, .19f);
-                        ImGui.TableSetupColumn("##left-value", ImGuiTableColumnFlags.WidthStretch, .31f);
-                        ImGui.TableSetupColumn("##right-label", ImGuiTableColumnFlags.WidthStretch, .22f);
-                        ImGui.TableSetupColumn("##right-value", ImGuiTableColumnFlags.WidthStretch, .28f);
-                        ImGui.TableNextRow(); ImGui.TableSetColumnIndex(0); UiGui.Text("Pedigree");
-                        ImGui.TableSetColumnIndex(1); MaterialText.Text(status.Pedigree > 0 ? status.Pedigree.ToString(UiText.Current.Culture) : UiText.T("Unknown"));
-                        ImGui.TableSetColumnIndex(2); UiGui.Text("Inherited ability");
-                        ImGui.TableSetColumnIndex(3); DrawAbilityValue(snapshot.InheritedAbilityId);
-                        ImGui.TableNextRow(); ImGui.TableSetColumnIndex(0); UiGui.Text("Racing rank");
-                        ImGui.TableSetColumnIndex(1); MaterialText.Text(status.RacingRank > 0 ? status.RacingRank.ToString(UiText.Current.Culture) : UiText.T("Unknown"));
-                        ImGui.TableSetColumnIndex(2); UiGui.Text("Learned ability");
-                        ImGui.TableSetColumnIndex(3); DrawAbilityValue(snapshot.LearnedAbilityId);
-                        ImGui.TableNextRow(); ImGui.TableSetColumnIndex(0); UiGui.Text("Goal");
-                        ImGui.TableSetColumnIndex(1); UiGui.Text(state.ExecutionOwner != BreedingExecutionOwner.Target || state.TargetPedigree < 2 ? "Not configured"
-                            : state.OffspringGoal == OffspringGoal.ReachPedigree ? UiText.F("Pedigree G{0}", state.TargetPedigree)
-                            : state.OffspringGoal == OffspringGoal.AbilityOffspring ? "Offspring printer" : "Colour seeker");
-                        ImGui.TableSetColumnIndex(2); UiGui.Text("Colour");
-                        ImGui.TableSetColumnIndex(3);
-                        if (Plugin.DataManager.GetExcelSheet<Stain>().TryGetRow(snapshot.ColourId, out var colour))
-                        {
-                            ImGuiP.PushOverrideID(originalRoot); DrawColourSwatch(colour.Color); ImGui.PopID();
-                            ImGui.SameLine(); MaterialText.TextWrapped(colour.Name.ExtractText());
-                        }
-                        else UiGui.Text("Unknown");
-                        ImGui.TableNextRow(); ImGui.TableSetColumnIndex(0); UiGui.Text("Phase");
-                        ImGui.TableSetColumnIndex(1); UiGui.Text(DescribePhase(state, status));
-                        ImGui.TableSetColumnIndex(2); UiGui.Text("Covering ready in"); ImGui.TableSetColumnIndex(3);
-                        if (status.NextCoveringEligibilityUtc is { } coveringAt)
-                        {
-                            var remaining = coveringAt.UtcDateTime - now;
-                            MaterialText.Text(remaining > TimeSpan.Zero ? remaining.ToString(@"hh\:mm\:ss", UiText.Current.Culture) : UiText.T("Ready"));
-                            if (ImGui.IsItemHovered()) UiGui.SetTooltip(coveringAt.ToLocalTime().ToString("g", UiText.Current.Culture));
-                        }
-                        else UiGui.Text("Unknown");
-                        ImGui.TableNextRow(); ImGui.TableSetColumnIndex(0); UiGui.Text("Next action");
-                        ImGui.TableSetColumnIndex(1); UiGui.TextWrapped(UiText.T(status.Reason));
-                        ImGui.EndTable();
-                    }
-                }
-                if (state.ExecutionOwner == BreedingExecutionOwner.Target && state.TargetPedigree >= 2)
-                {
-                    if (state.OffspringGoal != OffspringGoal.ReachPedigree)
-                    {
-                        UiGui.Text(UiText.F("Matching G9 offspring: {0:N0} / {1:N0}", status.MatchingOffspringProduced, status.MatchingOffspringRequested));
-                        var progress = status.MatchingOffspringRequested > 0
-                            ? Math.Clamp((float)status.MatchingOffspringProduced / status.MatchingOffspringRequested, 0, 1) : 0;
-                        var progressCaption = UiText.T("Matching offspring retained unregistered");
-                        var shapedProgressCaption = MaterialText.RequiresShaping(progressCaption);
-                        using (MaterialText.PushLineHeight(progressCaption))
-                        {
-                            ImGui.ProgressBar(progress, new Vector2(-1, 0), shapedProgressCaption ? string.Empty : progressCaption);
-                            if (shapedProgressCaption && ImGui.IsItemVisible())
-                            {
-                                var min = ImGui.GetItemRectMin();
-                                var max = ImGui.GetItemRectMax();
-                                var captionSize = MaterialText.Measure(progressCaption);
-                                var captionPadding = ImGui.GetStyle().FramePadding.X;
-                                var captionPosition = new Vector2(
-                                    Math.Clamp(min.X + (max.X - min.X) * progress + ImGui.GetStyle().ItemSpacing.X,
-                                        min.X + captionPadding, Math.Max(min.X + captionPadding, max.X - captionSize.X - captionPadding)),
-                                    min.Y + (max.Y - min.Y - captionSize.Y) * .5f);
-                                var drawList = ImGui.GetWindowDrawList();
-                                drawList.PushClipRect(min, max, true);
-                                try { MaterialText.AddText(drawList, captionPosition, ImGui.GetColorU32(ImGuiCol.Text), progressCaption); }
-                                finally { drawList.PopClipRect(); }
-                            }
-                        }
-                        if (state.OffspringGoal == OffspringGoal.AbilityOffspring) DrawAbility("Desired inherited ability", state.DesiredInheritedAbilityId);
-                        else foreach (var colourId in state.AcceptableColourIds)
-                            if (Plugin.DataManager.GetExcelSheet<Stain>().TryGetRow(colourId, out var acceptableColour))
-                            {
-                                ImGui.PushID((int)colourId);
-                                DrawColourSwatch(acceptableColour.Color);
-                                ImGui.PopID();
-                                ImGui.SameLine(); MaterialText.Text(acceptableColour.Name.ExtractText());
-                            }
-                    }
-                    UiGui.Text(UiText.F("Breeding mode: {0}", UiText.T(state.BreedingMode == BreedingMode.OwnedParents ? "Owned parents" : "NPC covering permits")));
-                    if (state.BreedingMode == BreedingMode.NpcPermits) UiGui.TextDisabled(state.OffspringGoal != OffspringGoal.ReachPedigree ? "Permit objective: produce G9 offspring"
-                        : state.ProduceCounterpart ? "Permit objective: produce a missing current-pedigree counterpart" : "Permit objective: advance pedigree");
-                    UiGui.Text(UiText.F("Reserves: {0:N0} gil    {1:N0} MGP", state.GilReserve, state.MgpReserve));
-                    var feedPolicy = state.FeedPolicy switch { InsufficientFeedPolicy.FallBack => "Fall back to Grade 1, then skip", InsufficientFeedPolicy.Stop => "Stop until Resume", _ => "Skip this feeding round" };
-                    UiGui.Text(UiText.F("Feed: Grade {0}    If unavailable: {1}", state.PreferredFeedGrade, UiText.T(feedPolicy)));
-                }
-                else UiGui.TextWrapped("Choose your progression goal, reserves and feeding policy in VERMAXION settings, then Resume to begin.");
-                if (status.RacingRank == 0) UiGui.TextDisabled(snapshot.IsLoaded ? "No registered racing chocobo." : "Registered racer data is unavailable.");
-            }
+            action.Color(ImGuiCol.Button, MaterialTheme.Current.Colors.Primary);
+            action.Color(ImGuiCol.Text, MaterialTheme.Current.Colors.OnPrimary);
+            if (UiGui.Button("Resume##Progression"))
+                RunProgressionCommandFromUi("resume");
         }
-        ImGui.Spacing();
+        UiGui.SameLineIfFits(UiGui.ButtonWidth("Pause"));
+        if (UiGui.Button("Pause##Progression"))
+            RunProgressionCommandFromUi("pause");
+        UiGui.SameLineIfFits(UiGui.ButtonWidth("Stop"));
+        if (UiGui.Button("Stop##Progression"))
+            StopProgressionFromUi();
+        RightAlignIfFits(UiGui.ButtonWidth("Open VERMAXION settings", MaterialIcon.ExternalLink));
+        if (UiGui.Button("Open VERMAXION settings", icon: MaterialIcon.ExternalLink))
+            Plugin.CommandManager.ProcessCommand("/vmx chocobo settings");
+        if (ImGui.IsItemHovered())
+            UiGui.SetTooltip("VERMAXION owns progression settings. Choke-abo carries out feeding and breeding.");
+
+        var pedigree = status.Pedigree > 0 ? status.Pedigree.ToString(UiText.Current.Culture) : UiText.T("Unknown");
+        var goal = state.ExecutionOwner != BreedingExecutionOwner.Target || state.TargetPedigree < 2 ? UiText.T("Not configured")
+            : state.OffspringGoal == OffspringGoal.ReachPedigree ? UiText.F("Pedigree G{0}", state.TargetPedigree)
+            : UiText.T(state.OffspringGoal == OffspringGoal.AbilityOffspring ? "Offspring printer" : "Colour seeker");
+        UiGui.Text(UiText.T("Pedigree") + " " + pedigree + "  ·  " + UiText.T("Goal") + " " + goal);
+        var rank = status.RacingRank > 0 ? status.RacingRank.ToString(UiText.Current.Culture) : UiText.T("Unknown");
+        var rankText = UiText.T("Racing rank") + " " + rank;
+        UiGui.SameLineIfFits(MaterialText.Measure(rankText).X);
+        MaterialText.Text(rankText);
+        if (Plugin.DataManager.GetExcelSheet<Stain>().TryGetRow(snapshot.ColourId, out var colour))
+        {
+            UiGui.SameLineIfFits(40 * MaterialTheme.Metrics.Scale + MaterialText.Measure(colour.Name.ExtractText()).X);
+            DrawColourSwatch(colour.Color);
+            ImGui.SameLine();
+            MaterialText.TextWrapped(colour.Name.ExtractText());
+        }
+        else UiGui.Text(UiText.T("Colour") + " · " + UiText.T("Unknown"));
+
+        DrawAbility("Inherited ability", snapshot.InheritedAbilityId);
+        DrawAbility("Learned ability", snapshot.LearnedAbilityId);
+        var eligible = status.NextCoveringEligibilityUtc;
+        var remaining = eligible?.UtcDateTime - now;
+        var covering = remaining.HasValue
+            ? (remaining.Value > TimeSpan.Zero ? remaining.Value.ToString(@"hh\:mm\:ss", UiText.Current.Culture) : UiText.T("Ready"))
+            : UiText.T("Unknown");
+        UiGui.Text(UiText.T("Covering ready in") + " · " + covering);
+        if (eligible.HasValue && ImGui.IsItemHovered())
+            UiGui.SetTooltip(eligible.Value.ToLocalTime().ToString("g", UiText.Current.Culture));
+        UiGui.TextWrapped(UiText.T("Next action") + " · " + UiText.T(status.Reason));
+
+        if (state.ExecutionOwner == BreedingExecutionOwner.Target && state.TargetPedigree >= 2)
+        {
+            if (state.OffspringGoal != OffspringGoal.ReachPedigree)
+            {
+                UiGui.Text(UiText.F("Matching G9 offspring: {0:N0} / {1:N0}", status.MatchingOffspringProduced, status.MatchingOffspringRequested));
+                var progress = status.MatchingOffspringRequested > 0
+                    ? Math.Clamp((float)status.MatchingOffspringProduced / status.MatchingOffspringRequested, 0, 1) : 0;
+                var progressCaption = UiText.T("Matching offspring retained unregistered");
+                var shapedProgressCaption = MaterialText.RequiresShaping(progressCaption);
+                using (MaterialText.PushLineHeight(progressCaption))
+                {
+                    ImGui.ProgressBar(progress, new Vector2(-1, 0), shapedProgressCaption ? string.Empty : progressCaption);
+                    if (shapedProgressCaption && ImGui.IsItemVisible())
+                    {
+                        var min = ImGui.GetItemRectMin();
+                        var max = ImGui.GetItemRectMax();
+                        var captionSize = MaterialText.Measure(progressCaption);
+                        var captionPadding = ImGui.GetStyle().FramePadding.X;
+                        var captionPosition = new Vector2(
+                            Math.Clamp(min.X + (max.X - min.X) * progress + ImGui.GetStyle().ItemSpacing.X,
+                                min.X + captionPadding, Math.Max(min.X + captionPadding, max.X - captionSize.X - captionPadding)),
+                            min.Y + (max.Y - min.Y - captionSize.Y) * .5f);
+                        var drawList = ImGui.GetWindowDrawList();
+                        drawList.PushClipRect(min, max, true);
+                        try { MaterialText.AddText(drawList, captionPosition, ImGui.GetColorU32(ImGuiCol.Text), progressCaption); }
+                        finally { drawList.PopClipRect(); }
+                    }
+                }
+                if (state.OffspringGoal == OffspringGoal.AbilityOffspring) DrawAbility("Desired inherited ability", state.DesiredInheritedAbilityId);
+                else foreach (var colourId in state.AcceptableColourIds)
+                    if (Plugin.DataManager.GetExcelSheet<Stain>().TryGetRow(colourId, out var acceptableColour))
+                    {
+                        ImGui.PushID((int)colourId);
+                        DrawColourSwatch(acceptableColour.Color);
+                        ImGui.PopID();
+                        ImGui.SameLine(); MaterialText.Text(acceptableColour.Name.ExtractText());
+                    }
+            }
+            UiGui.Text(UiText.F("Breeding mode: {0}", UiText.T(state.BreedingMode == BreedingMode.OwnedParents ? "Owned parents" : "NPC covering permits")));
+            if (state.BreedingMode == BreedingMode.NpcPermits) UiGui.TextDisabled(state.OffspringGoal != OffspringGoal.ReachPedigree ? "Permit objective: produce G9 offspring"
+                : state.ProduceCounterpart ? "Permit objective: produce a missing current-pedigree counterpart" : "Permit objective: advance pedigree");
+            UiGui.Text(UiText.F("Reserves: {0:N0} gil    {1:N0} MGP", state.GilReserve, state.MgpReserve));
+            var feedPolicy = state.FeedPolicy switch { InsufficientFeedPolicy.FallBack => "Fall back to Grade 1, then skip", InsufficientFeedPolicy.Stop => "Stop until Resume", _ => "Skip this feeding round" };
+            UiGui.Text(UiText.F("Feed: Grade {0}    If unavailable: {1}", state.PreferredFeedGrade, UiText.T(feedPolicy)));
+        }
+        else UiGui.TextWrapped("Choose your progression goal, reserves and feeding policy in VERMAXION settings, then Resume to begin.");
+        if (status.RacingRank == 0) UiGui.TextDisabled(snapshot.IsLoaded ? "No registered racing chocobo." : "Registered racer data is unavailable.");
+    }
+
+    private void DrawBreedingStock(float width)
+    {
+        var scale = MaterialTheme.Metrics.Scale;
         float CellWidth(string heading, IEnumerable<string> values) => MathF.Ceiling(values.Prepend(UiText.T(heading)).Max(value => MaterialText.Measure(value).X));
         var pedigreeWidth = CellWidth("Pedigree", breedingStock.Select(form => form.Pedigree > 0 ? form.Pedigree.ToString(UiText.Current.Culture) : UiText.T("Covering proof")));
         var sexWidth = CellWidth("Sex", breedingStock.Select(form => UiText.T(form.Sex.ToString())));
@@ -384,24 +347,26 @@ public sealed class MainWindow : Window, IDisposable
         var coveringsWidth = CellWidth("Coverings left", breedingStock.Select(form => form.Kind == ChocoboFormKind.Retired ? form.Capacity.ToString(UiText.Current.Culture) : "-"));
         var minimumStockWidth = Math.Max(160 * scale, MaterialText.Measure(UiText.T("Item")).X) + pedigreeWidth + sexWidth + quantityWidth + coveringsWidth
             + 10 * (ChokePresentation.Compact ? 6 : 10) * scale + 6 * scale;
-        var stockPanelWidth = Math.Max(ImGui.GetContentRegionAvail().X, minimumStockWidth + 2 * (ChokePresentation.Compact ? 12 : 16) * scale);
-        using (var stock = new ChokePanel("##StockPresentation", stockPanelWidth))
+        using (var stock = new ChokePanel("##StockPresentation", width, padding: 10))
         {
             if (!stock.Visible) return;
-            MaterialIcons.Draw(MaterialIcon.Database, ImGui.GetCursorScreenPos(), 30 * scale, MaterialTheme.Current.Colors.Primary);
-            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + 42 * scale);
-            using (UiText.Font(ChokePresentation.Compact ? UiFontRole.CompactPaneHeading : UiFontRole.PaneHeading))
-                if (MaterialTheme.Current.IsLcars || MaterialTheme.Current.IsCyberpunk)
-                    MaterialSkin.Heading(MaterialTheme.Current.IsCyberpunk ? UiText.T("Breeding stock").ToUpper(UiText.Current.Culture) : UiText.T("Breeding stock"), 1);
-                else UiGui.Text("Breeding stock");
+            UiGui.Text("Breeding stock");
+            if (breedingStock.Count == 0)
+                UiGui.TextDisabled("No breeding forms or covering proof in inventory.");
             UiGui.TextDisabled("Offspring sex is random. Two coverings do not guarantee a male and a female.");
             using var stockTableStyle = new MaterialStyleScope();
             stockTableStyle.Style(ImGuiStyleVar.CellPadding, new Vector2(ChokePresentation.Compact ? 6 : 10, ChokePresentation.Compact ? 4 : 8) * scale);
             using var tightRows = ChokePresentation.Compact ? MaterialTable.PushTightRows() : default;
             var padding = 2 * ImGui.GetStyle().CellPadding.X;
-            var stockWidth = Math.Max(ImGui.GetContentRegionAvail().X, minimumStockWidth);
+            var available = ImGui.GetContentRegionAvail().X;
+            var scrollStock = minimumStockWidth > available;
+            var stockWidth = Math.Max(available, minimumStockWidth);
             var normalColumn = stockWidth / 7.5f;
-            if (ImGui.BeginTable("BreedingStock", 5, ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders, new Vector2(stockWidth, 0)))
+            var stockFlags = ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders;
+            if (scrollStock)
+                stockFlags |= ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
+            var stockHeight = scrollStock ? (Math.Min(breedingStock.Count, 4) + 1) * 56 * scale : 0;
+            if (breedingStock.Count != 0 && ImGui.BeginTable("BreedingStock", 5, stockFlags, new Vector2(available, stockHeight), scrollStock ? stockWidth : 0))
             {
                 ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch, 3, 0);
                 ImGui.TableSetupColumn("Pedigree / sex", ImGuiTableColumnFlags.WidthFixed, Math.Max(pedigreeWidth, normalColumn - padding), 1);
@@ -425,7 +390,6 @@ public sealed class MainWindow : Window, IDisposable
                 }
                 ImGui.EndTable();
             }
-            if (breedingStock.Count == 0) UiGui.TextDisabled("No breeding forms or covering proof in inventory.");
             DrawStockCleanup();
         }
     }
@@ -513,20 +477,13 @@ public sealed class MainWindow : Window, IDisposable
         _ => "Ready to plan the next action",
     };
 
-    private static void DrawAbilityValue(uint abilityId)
-    {
-        if (abilityId != 0 && Plugin.DataManager.GetExcelSheet<ChocoboRaceAbility>().TryGetRow(abilityId, out var ability))
-        { DrawGameIcon(ability.Icon); ImGui.SameLine(); MaterialText.TextWrapped(ability.Name.ExtractText()); }
-        else UiGui.Text("Unknown");
-    }
-
     private static void DrawAbility(string label, uint abilityId)
     {
         if (abilityId != 0 && Plugin.DataManager.GetExcelSheet<ChocoboRaceAbility>().TryGetRow(abilityId, out var ability))
         {
             DrawGameIcon(ability.Icon);
             ImGui.SameLine();
-            UiGui.TextUnformatted(UiText.Interpolated($"{UiText.T(label)}: {ability.Name.ExtractText()}"));
+            UiGui.TextWrapped(UiText.Interpolated($"{UiText.T(label)}: {ability.Name.ExtractText()}"));
         }
         else
             UiGui.TextDisabled(UiText.Interpolated($"{UiText.T(label)}: none"));
@@ -543,105 +500,59 @@ public sealed class MainWindow : Window, IDisposable
         => ImGui.ColorButton("##RacerColour", new Vector4(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f, 1),
             ImGuiColorEditFlags.NoTooltip, new Vector2(ChokePresentation.Compact ? 28 : 32) * MaterialTheme.Metrics.Scale);
 
-    private void DrawCompactWorkspace(Configuration cfg, ChocoboTrainingSnapshot snapshot, ChocoboTrainingSnapshot projected, FeedPurchasePlan purchasePlan, int plannedSessions)
+    private void DrawPlanEditor(Configuration cfg, ChocoboTrainingSnapshot snapshot, ChocoboTrainingSnapshot projected, FeedPurchasePlan purchasePlan)
     {
-        if (ImGui.GetContentRegionAvail().X < Math.Max(900 * MaterialTheme.Metrics.Scale, PlanMinimumWidth() / .48f))
+        UiGui.TextUnformatted("Training Plan");
+        var status = UiText.T(chocoboStatsService.StatusText);
+        RightAlignIfFits(MaterialText.Measure(status).X);
+        MaterialText.TextColored(MaterialTheme.Current.Colors.Secondary, status);
+
+        if (snapshot.IsLoaded)
         {
-            DrawOverviewPanel(snapshot, projected, purchasePlan, plannedSessions);
-            ImGui.Spacing();
-            DrawPlanEditor(cfg, snapshot, projected);
+            UiGui.Text(UiText.F("Racing rank: {0}/50", snapshot.Rank) + "  ·  "
+                + UiText.F("Rating: {0}", snapshot.Rating) + "  ·  " + UiText.F("Pedigree: G{0}", snapshot.PedigreeLevel)
+                + "  ·  " + UiText.F("XP: {0:N0}/{1:N0}", snapshot.ExperienceCurrent, snapshot.ExperienceMax));
+            var balances = UiText.F("Gil: {0:N0}", purchasePlan.CurrentGil) + "  ·  " + UiText.F("MGP: {0:N0}", purchasePlan.CurrentMgp);
+            RightAlignIfFits(MaterialText.Measure(balances).X);
+            MaterialText.Text(balances);
+            if (!string.IsNullOrWhiteSpace(snapshot.Source))
+                UiGui.TextDisabled(snapshot.Source);
         }
-        else if (ImGui.BeginTable("ChokeAboCompactWorkspace", 2, ImGuiTableFlags.SizingStretchProp))
-        {
-            ImGui.TableSetupColumn("Overview", ImGuiTableColumnFlags.WidthStretch, 0.52f);
-            ImGui.TableSetupColumn("Plan", ImGuiTableColumnFlags.WidthStretch, 0.48f);
-            ImGui.TableNextRow();
-
-            ImGui.TableSetColumnIndex(0);
-            DrawOverviewPanel(snapshot, projected, purchasePlan, plannedSessions);
-
-            ImGui.TableSetColumnIndex(1);
-            DrawPlanEditor(cfg, snapshot, projected);
-            ImGui.EndTable();
-        }
-
-        ImGui.Spacing();
-        DrawPurchasePlan(snapshot, purchasePlan);
-    }
-
-    private void DrawOverviewPanel(ChocoboTrainingSnapshot snapshot, ChocoboTrainingSnapshot projected, FeedPurchasePlan purchasePlan, int plannedSessions)
-    {
-        UiGui.TextUnformatted("Overview");
-        if (!snapshot.IsLoaded)
+        else
         {
             UiGui.TextDisabled("No chocobo data loaded yet.");
-            return;
         }
 
-        if (ImGui.BeginTable("ChokeAboOverviewSummary", 2, ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX))
+        using var fields = MaterialControls.Push(MaterialControlContext.Dense);
+        using var tightRows = MaterialTable.PushTightRows();
+        var changed = false;
+        var scale = MaterialTheme.Metrics.Scale;
+        var cellPadding = 2 * ImGui.GetStyle().CellPadding.X;
+        float ColumnWidth(string label, float minimum, string sample = "")
+            => MathF.Ceiling(Math.Max(minimum * scale,
+                Math.Max(MaterialText.Measure(UiText.T(label)).X, MaterialText.Measure(sample).X)));
+        var starsWidth = ColumnWidth("Stars", 58, UiText.F("{0} stars", 4));
+        var nowWidth = ColumnWidth("Now", 64, "000.0/000.0");
+        var afterWidth = ColumnWidth("After", 64, "000.0/000.0");
+        var quantityWidth = ColumnWidth("Qty", 58, "-00000") + 2 * ImGui.GetStyle().FramePadding.X;
+        float GradeWidth(string label) => ColumnWidth(label, 48) + ImGui.GetFrameHeight() / 2;
+        var statWidth = new[] { "Maximum Speed", "Acceleration", "Endurance", "Stamina", "Cunning" }
+            .Max(label => MaterialText.Measure(UiText.T(label)).X);
+        var tableWidth = statWidth + starsWidth + nowWidth + afterWidth + quantityWidth + 8 * cellPadding
+            + GradeWidth("Grade 1") + GradeWidth("Grade 2") + GradeWidth("Grade 3") + 8 * scale;
+        var available = ImGui.GetContentRegionAvail().X;
+        var scroll = available < tableWidth;
+        var tableFlags = ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.PadOuterX;
+        if (scroll)
+            tableFlags |= ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
+        var scrollHeight = 6 * (ImGui.GetFrameHeight() + 4 * scale) + ImGui.GetStyle().ScrollbarSize;
+        if (ImGui.BeginTable("ChokeAboPlanTable", 8, tableFlags,
+                new Vector2(available, scroll ? scrollHeight : 0), scroll ? tableWidth : 0))
         {
-            ImGui.TableNextRow();
-            ImGui.TableSetColumnIndex(0);
-            UiGui.Text(UiText.Interpolated($"Racing rank: {snapshot.Rank}/50"));
-            UiGui.Text(UiText.Interpolated($"Rating: {snapshot.Rating}"));
-            UiGui.Text(UiText.Interpolated($"Pedigree: G{snapshot.PedigreeLevel}"));
-            UiGui.Text(UiText.Interpolated($"XP: {snapshot.ExperienceCurrent:N0}/{snapshot.ExperienceMax:N0}"));
-            UiGui.Text(UiText.Interpolated($"Sessions: {snapshot.SessionsAvailable}"));
-            UiGui.Text(UiText.Interpolated($"Plan: {plannedSessions}"));
-
-            ImGui.TableSetColumnIndex(1);
-            UiGui.Text(UiText.Interpolated($"Gil: {purchasePlan.CurrentGil:N0}"));
-            UiGui.Text(UiText.Interpolated($"MGP: {purchasePlan.CurrentMgp:N0}"));
-            ImGui.EndTable();
-        }
-
-        if (!string.IsNullOrWhiteSpace(snapshot.Source))
-            UiGui.TextDisabled(snapshot.Source);
-
-        var gilColor = purchasePlan.TotalGil == 0 || purchasePlan.CanAffordGil
-            ? new Vector4(0.42f, 1.0f, 0.56f, 1.0f)
-            : new Vector4(1.0f, 0.58f, 0.58f, 1.0f);
-        var mgpColor = purchasePlan.TotalMgp == 0 || purchasePlan.CanAffordMgp
-            ? new Vector4(0.42f, 1.0f, 0.56f, 1.0f)
-            : new Vector4(1.0f, 0.58f, 0.58f, 1.0f);
-        UiGui.TextColored(gilColor, UiText.Interpolated($"Need gil: {purchasePlan.TotalGil:N0}"));
-        UiGui.SameLineIfFits(MaterialText.Measure(UiText.F("Need MGP: {0:N0}", purchasePlan.TotalMgp)).X);
-        UiGui.TextColored(mgpColor, UiText.Interpolated($"Need MGP: {purchasePlan.TotalMgp:N0}"));
-
-        var starsWidth = MathF.Ceiling(Math.Max(56 * MaterialTheme.Metrics.Scale, MaterialText.Measure(UiText.T("Stars")).X));
-        var nowWidth = MathF.Ceiling(Math.Max(88 * MaterialTheme.Metrics.Scale, MaterialText.Measure(UiText.T("Now")).X));
-        var afterWidth = MathF.Ceiling(Math.Max(88 * MaterialTheme.Metrics.Scale, MaterialText.Measure(UiText.T("After")).X));
-        var projectionWidth = Math.Max(ImGui.GetContentRegionAvail().X, MaterialText.Measure(UiText.T("Stat")).X + starsWidth + nowWidth + afterWidth + 8 * ImGui.GetStyle().CellPadding.X + 5 * MaterialTheme.Metrics.Scale);
-        if (ImGui.BeginTable("ChokeAboCurrentAndProjected", 4, ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.PadOuterX, new Vector2(projectionWidth, 0)))
-        {
-            ImGui.TableSetupColumn("Stat");
+            ImGui.TableSetupColumn("Stat", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn("Stars", ImGuiTableColumnFlags.WidthFixed, starsWidth);
             ImGui.TableSetupColumn("Now", ImGuiTableColumnFlags.WidthFixed, nowWidth);
             ImGui.TableSetupColumn("After", ImGuiTableColumnFlags.WidthFixed, afterWidth);
-            UiGui.TableHeadersRow();
-
-            DrawProjectionRow("Maximum Speed", snapshot.MaximumSpeed, projected.MaximumSpeed);
-            DrawProjectionRow("Acceleration", snapshot.Acceleration, projected.Acceleration);
-            DrawProjectionRow("Endurance", snapshot.Endurance, projected.Endurance);
-            DrawProjectionRow("Stamina", snapshot.Stamina, projected.Stamina);
-            DrawProjectionRow("Cunning", snapshot.Cunning, projected.Cunning);
-            ImGui.EndTable();
-        }
-    }
-
-    private void DrawPlanEditor(Configuration cfg, ChocoboTrainingSnapshot snapshot, ChocoboTrainingSnapshot projected)
-    {
-        using var tightRows = plugin.Configuration.UiCompact ? MaterialTable.PushTightRows() : default;
-        UiGui.TextUnformatted("Training Plan");
-        UiGui.TextWrapped("Choose the number of training sessions and feed grade for each stat.");
-
-        var changed = false;
-        var cellPadding = 2 * ImGui.GetStyle().CellPadding.X;
-        var quantityWidth = MathF.Ceiling(Math.Max(80 * MaterialTheme.Metrics.Scale, MaterialText.Measure("-00000").X + 2 * ImGui.GetStyle().FramePadding.X)) + cellPadding;
-        float GradeWidth(string label) => Math.Max(60 * MaterialTheme.Metrics.Scale, MaterialText.Measure(UiText.T(label)).X + cellPadding);
-        if (ImGui.BeginTable("ChokeAboPlanTable", 5, ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.PadOuterX, new Vector2(Math.Max(ImGui.GetContentRegionAvail().X, PlanMinimumWidth()), 0)))
-        {
-            ImGui.TableSetupColumn("Stat", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn("Qty", ImGuiTableColumnFlags.WidthFixed, quantityWidth);
             ImGui.TableSetupColumn("Grade 1", ImGuiTableColumnFlags.WidthFixed, GradeWidth("Grade 1"));
             ImGui.TableSetupColumn("Grade 2", ImGuiTableColumnFlags.WidthFixed, GradeWidth("Grade 2"));
@@ -691,17 +602,24 @@ public sealed class MainWindow : Window, IDisposable
         if (changed)
             cfg.Save();
 
-        var plannedSessions = ChocoboStatsService.GetPlannedTrainingCount(cfg);
-        UiGui.Text(UiText.Interpolated($"Planned trainings this cycle: {plannedSessions}"));
-        if (snapshot.SessionsAvailable > 0)
-            UiGui.Text(UiText.Interpolated($"Session cap: {snapshot.SessionsAvailable}"));
     }
 
-    private void DrawPurchasePlan(ChocoboTrainingSnapshot snapshot, FeedPurchasePlan purchasePlan)
+    private void DrawPurchasePlan(FeedPurchasePlan purchasePlan)
     {
         using var tightRows = ChokePresentation.Compact ? MaterialTable.PushTightRows() : default;
         UiGui.TextUnformatted("Purchase Plan");
-        UiGui.TextWrapped("Exact shopping list for the current plan.");
+        var gilColor = purchasePlan.TotalGil == 0 || purchasePlan.CanAffordGil
+            ? new Vector4(0.42f, 1.0f, 0.56f, 1.0f)
+            : new Vector4(1.0f, 0.58f, 0.58f, 1.0f);
+        var mgpColor = purchasePlan.TotalMgp == 0 || purchasePlan.CanAffordMgp
+            ? new Vector4(0.42f, 1.0f, 0.56f, 1.0f)
+            : new Vector4(1.0f, 0.58f, 0.58f, 1.0f);
+        var gil = UiText.F("Total gil needed: {0:N0}", purchasePlan.TotalGil);
+        var mgp = UiText.F("Total MGP needed: {0:N0}", purchasePlan.TotalMgp);
+        RightAlignIfFits(MaterialText.Measure(gil).X + ImGui.GetStyle().ItemSpacing.X + MaterialText.Measure(mgp).X);
+        MaterialText.TextColored(gilColor, gil);
+        UiGui.SameLineIfFits(MaterialText.Measure(mgp).X);
+        MaterialText.TextColored(mgpColor, mgp);
 
         if (!purchasePlan.IsLoaded)
         {
@@ -758,17 +676,6 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.EndTable();
         }
 
-        var gilColor = purchasePlan.TotalGil == 0 || purchasePlan.CanAffordGil
-            ? new Vector4(0.42f, 1.0f, 0.56f, 1.0f)
-            : new Vector4(1.0f, 0.58f, 0.58f, 1.0f);
-        var mgpColor = purchasePlan.TotalMgp == 0 || purchasePlan.CanAffordMgp
-            ? new Vector4(0.42f, 1.0f, 0.56f, 1.0f)
-            : new Vector4(1.0f, 0.58f, 0.58f, 1.0f);
-
-        UiGui.TextColored(gilColor, UiText.Interpolated($"Total gil needed: {purchasePlan.TotalGil:N0}"));
-        UiGui.SameLineIfFits(MaterialText.Measure(UiText.F("Total MGP needed: {0:N0}", purchasePlan.TotalMgp)).X);
-        UiGui.TextColored(mgpColor, UiText.Interpolated($"Total MGP needed: {purchasePlan.TotalMgp:N0}"));
-
         if (!purchasePlan.CanAffordGil || !purchasePlan.CanAffordMgp)
         {
             UiGui.TextColored(
@@ -803,38 +710,6 @@ public sealed class MainWindow : Window, IDisposable
         UiGui.Text(UiText.Interpolated($"Breeding status: {UiText.T(plugin.BreedingService.StatusText)}"));
     }
 
-    private static void DrawStatRow(string label, ChocoboStatSnapshot stat)
-    {
-        ImGui.TableNextRow();
-        ImGui.TableSetColumnIndex(0);
-        UiGui.TextWrapped(label);
-        ImGui.TableSetColumnIndex(1);
-        MaterialText.Text(FormatStat(stat.Current, UiText.Current.Culture));
-        ImGui.TableSetColumnIndex(2);
-        MaterialText.Text(FormatStat(stat.Maximum, UiText.Current.Culture));
-    }
-
-    private static void DrawProjectionRow(string label, ChocoboStatSnapshot current, ChocoboStatSnapshot projected)
-    {
-        ImGui.TableNextRow();
-        ImGui.TableSetColumnIndex(0);
-        UiGui.TextWrapped(label);
-        ImGui.TableSetColumnIndex(1);
-        UiGui.Text(current.Stars == 1 ? "1 star" : UiText.F("{0} stars", current.Stars));
-        ImGui.TableSetColumnIndex(2);
-        MaterialText.Text(FormatStatPair(current, UiText.Current.Culture));
-        ImGui.TableSetColumnIndex(3);
-
-        if (projected.Current > current.Current)
-        {
-            UiGui.TextColored(new Vector4(0.42f, 1.0f, 0.56f, 1.0f), FormatStatPair(projected, UiText.Current.Culture));
-        }
-        else
-        {
-            MaterialText.Text(FormatStatPair(projected, UiText.Current.Culture));
-        }
-    }
-
     private static bool DrawPlanInput(string label, ref int value)
     {
         var local = value;
@@ -843,16 +718,6 @@ public sealed class MainWindow : Window, IDisposable
 
         value = Math.Max(0, local);
         return true;
-    }
-
-    private static float PlanMinimumWidth()
-    {
-        var scale = MaterialTheme.Metrics.Scale;
-        var padding = 2 * ImGui.GetStyle().CellPadding.X;
-        var stat = new[] { "Maximum Speed", "Acceleration", "Endurance", "Stamina", "Cunning" }.Max(label => MaterialText.Measure(UiText.T(label)).X) + padding;
-        var quantity = MathF.Ceiling(Math.Max(80 * scale, MaterialText.Measure("-00000").X + 2 * ImGui.GetStyle().FramePadding.X)) + padding;
-        var grades = new[] { "Grade 1", "Grade 2", "Grade 3" }.Sum(label => Math.Max(60 * scale, MaterialText.Measure(UiText.T(label)).X + padding));
-        return stat + quantity + grades + 8 * scale;
     }
 
     private static bool DrawPlanRow(
@@ -871,16 +736,23 @@ public sealed class MainWindow : Window, IDisposable
         UiGui.TextWrapped(label);
 
         ImGui.TableSetColumnIndex(1);
-        ImGui.SetNextItemWidth(52f);
-        changed |= DrawPlanInput($"##Qty{idPrefix}", ref plannedTrainings);
-
+        UiGui.Text(current.Stars == 1 ? "1 star" : UiText.F("{0} stars", current.Stars));
         ImGui.TableSetColumnIndex(2);
-        changed |= DrawGradeRadioButton(ref selectedGrade, 1, $"##{idPrefix}G1");
-
+        MaterialText.Text(FormatStatPair(current, UiText.Current.Culture));
         ImGui.TableSetColumnIndex(3);
-        changed |= DrawGradeRadioButton(ref selectedGrade, 2, $"##{idPrefix}G2");
+        var afterColor = projected.Current > current.Current
+            ? new Vector4(0.42f, 1.0f, 0.56f, 1.0f)
+            : MaterialTheme.Current.Colors.OnSurface;
+        MaterialText.TextColored(afterColor, FormatStatPair(projected, UiText.Current.Culture));
 
         ImGui.TableSetColumnIndex(4);
+        ImGui.SetNextItemWidth(-1);
+        changed |= DrawPlanInput($"##Qty{idPrefix}", ref plannedTrainings);
+        ImGui.TableSetColumnIndex(5);
+        changed |= DrawGradeRadioButton(ref selectedGrade, 1, $"##{idPrefix}G1");
+        ImGui.TableSetColumnIndex(6);
+        changed |= DrawGradeRadioButton(ref selectedGrade, 2, $"##{idPrefix}G2");
+        ImGui.TableSetColumnIndex(7);
         changed |= DrawGradeRadioButton(ref selectedGrade, 3, $"##{idPrefix}G3");
 
         return changed;
@@ -894,6 +766,15 @@ public sealed class MainWindow : Window, IDisposable
 
         selectedGrade = grade;
         return true;
+    }
+
+    private static void RightAlignIfFits(float width)
+    {
+        var right = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
+        if (ImGui.GetItemRectMax().X + ImGui.GetStyle().ItemSpacing.X + width > right)
+            return;
+        ImGui.SameLine();
+        ImGui.SetCursorScreenPos(new Vector2(right - width, ImGui.GetCursorScreenPos().Y));
     }
 
     private static string BuildStatusLine(ChocoboTrainingSnapshot snapshot, int plannedSessions)

@@ -343,7 +343,7 @@ internal static class UiGui
         }
         finally { if (open) ImGui.EndCombo(); }
     }
-    internal static bool CollapsingHeader(string original)
+    internal static bool CollapsingHeader(string original, string? summary = null)
     {
         using var material = new MaterialStyleScope();
         if (ChokePresentation.IsMaterial)
@@ -365,16 +365,24 @@ internal static class UiGui
         var open = ImGui.CollapsingHeader(original);
         ImGui.PopStyleColor(); ImGui.PopStyleVar();
         var min = ImGui.GetItemRectMin(); var max = ImGui.GetItemRectMax(); var draw = ImGui.GetWindowDrawList();
+        var labelSize = MaterialText.Measure(translated);
+        var summarySize = summary == null ? Vector2.Zero : MaterialText.Measure(summary);
+        var inlineSummary = summary != null && labelSize.X + summarySize.X + 110 * scale <= max.X - min.X;
         if (ChokePresentation.IsMaterial) MaterialSkin.PaintButton(min, max);
         draw.PushClipRect(min, max, true);
         try
         {
         ChokePresentation.Cart(min + new Vector2(16 * scale, (max.Y - min.Y - 32 * scale) * .5f), 32 * scale);
-        MaterialText.AddText(draw, min + new Vector2(60 * scale, (max.Y - min.Y - MaterialText.Measure(translated).Y) * .5f), MaterialCanvas.Color(MaterialTheme.Current.Colors.OnSurface), translated);
+        MaterialText.AddText(draw, min + new Vector2(60 * scale, (max.Y - min.Y - labelSize.Y) * .5f), MaterialCanvas.Color(MaterialTheme.Current.Colors.OnSurface), translated);
         MaterialIcons.Draw(open ? MaterialIcon.ChevronDown : MaterialIcon.ArrowRight, new Vector2(max.X - 34 * scale, min.Y + (max.Y - min.Y - 22 * scale) * .5f), 22 * scale, MaterialTheme.Current.Colors.OnSurface);
+        if (inlineSummary)
+            MaterialText.AddText(draw, new Vector2(max.X - 44 * scale - summarySize.X, min.Y + (max.Y - min.Y - summarySize.Y) * .5f),
+                MaterialCanvas.Color(MaterialTheme.Current.Colors.OnSurfaceVariant), summary!);
         }
         finally { draw.PopClipRect(); }
         if (MaterialText.Measure(translated).X + 100 * scale > max.X - min.X && ImGui.IsItemHovered()) MaterialText.SetTooltip(translated);
+        if (summary != null && !inlineSummary)
+            MaterialText.TextWrapped(summary);
         return open;
     }
     internal static void TableHeadersRow(Func<string, string>? label = null)

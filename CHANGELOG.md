@@ -1,3 +1,8 @@
+## 2026-12-26 - Compact training workspace (2.0.0.31)
+
+- **Updated the training workspace.** Progression and stock share the overview. Training and feed purchases open from one section with the planned sessions visible in its header.
+- **Updated Popup Capture.** The four capture actions use two columns when there is room. Open Folder stays below them.
+
 ## 2026-12-14 - Localized chocobo breeding (2.0.0.30)
 
 - **Fixed chocobo breeding on translated clients.** ChokeAbo reads registration, retirement, covering and adoption menu text from the game, including on global clients using a Traditional Chinese text patch.

@@ -14,27 +14,34 @@ public sealed class PopupCaptureWindow : Window
     private readonly MaterialWindowLock movementLock = new();
     private bool materialBackdropPending;
     private readonly Plugin plugin;
+    private static readonly (string Id, string Caption, PopupCaptureKind Kind, MaterialIcon Icon)[] CaptureActions =
+    [
+        ("Start/Stop Retirement", "Retirement", PopupCaptureKind.Retirement, MaterialIcon.Play),
+        ("Start/Stop Covering Selector", "Covering Selector", PopupCaptureKind.CoveringSelector, MaterialIcon.Person),
+        ("Start/Stop Fledgling Selector", "Fledgling Selector", PopupCaptureKind.FledglingSelector, MaterialIcon.Egg),
+        ("Start/Stop Adoption", "Adoption", PopupCaptureKind.Adoption, MaterialIcon.Home),
+    ];
 
     public PopupCaptureWindow(Plugin plugin)
         : base("Choke-abo Popup Capture##ChokeAboPopupCapture")
     {
         this.plugin = plugin;
-        Flags |= ImGuiWindowFlags.HorizontalScrollbar;
-        Size = new Vector2(350, 405); SizeCondition = ImGuiCond.FirstUseEver;
-        SizeConstraints = new WindowSizeConstraints
-        {
-            MinimumSize = new Vector2(340f, 340f),
-            MaximumSize = new Vector2(1200f, 1000f),
-        };
+        Size = new Vector2(410, 248);
+        SizeCondition = ImGuiCond.FirstUseEver;
     }
 
     public override void PreDraw()
     {
         var scale = MaterialTheme.Metrics.Scale;
-        var widest = new[] { "Start/Stop Retirement", "Start/Stop Covering Selector", "Start/Stop Fledgling Selector", "Start/Stop Adoption", "Open Folder" }
-            .Max(label => UiGui.ButtonWidth(label, MaterialIcon.Play)) + 2 * ImGui.GetStyle().WindowPadding.X;
-        SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(Math.Max(340, widest / scale), 340), MaximumSize = new Vector2(1500, 1000) };
-        UiGui.ReserveTitleSpace(this, "Choke-abo — " + UiText.T("Popup Capture"), Math.Max(340, widest / scale));
+        var widest = CaptureActions.Max(action => CaptureWidth(action.Id, action.Caption))
+            + 2 * ImGui.GetStyle().WindowPadding.X + ImGui.GetStyle().ScrollbarSize;
+        var minimumWidth = Math.Max(340, widest / scale);
+        SizeConstraints = new WindowSizeConstraints
+        {
+            MinimumSize = new Vector2(minimumWidth, 198),
+            MaximumSize = new Vector2(1500, 1000),
+        };
+        UiGui.ReserveTitleSpace(this, "Choke-abo \u2014 " + UiText.T("Popup Capture"), minimumWidth);
         windowMotion.Prepare(this, reducedMotion: !plugin.Configuration.UiStylingEnabled, roundedCorners: plugin.Configuration.UiStylingEnabled);
         materialBackdropPending = UiGui.PrepareMaterialBackdrop(plugin.Appearance.BackgroundEnabled);
         movementLock.Apply(this, plugin.Configuration.UiWindowsLocked);
@@ -55,20 +62,36 @@ public sealed class PopupCaptureWindow : Window
         MaterialSkin.Backdrop();
         using var structuralBackgrounds = MaterialSkin.StructuralBackgroundStyle();
         windowMotion.DrawChrome();
-        if (MaterialTheme.Current.IsLcars)
-            using (UiText.Font(UiFontRole.Title)) MaterialLcars.Header(UiText.T("Popup Capture"));
-        UiGui.TitleWithButtons("Choke-abo Popup Capture", "Choke-abo — " + UiText.T("Popup Capture"), this);
-        DrawCaptureButton("Start/Stop Retirement", PopupCaptureKind.Retirement);
-        DrawCaptureButton("Start/Stop Covering Selector", PopupCaptureKind.CoveringSelector);
-        DrawCaptureButton("Start/Stop Fledgling Selector", PopupCaptureKind.FledglingSelector);
-        DrawCaptureButton("Start/Stop Adoption", PopupCaptureKind.Adoption);
-        if (UiGui.Button("Open Folder", new Vector2(-1f, 0), MaterialIcon.Folder))
+        UiGui.TitleWithButtons("Choke-abo Popup Capture", "Choke-abo \u2014 " + UiText.T("Popup Capture"), this);
+
+        var english = UiText.Current.Culture.TwoLetterISOLanguageName == "en";
+        UiGui.TextWrapped(english ? "Start / stop capture" : "Popup Capture");
+        using var controls = MaterialControls.Push(MaterialControlContext.Toolbar);
+        var width = ImGui.GetContentRegionAvail().X;
+        var cellWidth = MathF.Floor((width - ImGui.GetStyle().ItemSpacing.X) / 2);
+        var paired = CaptureActions.All(action => CaptureWidth(action.Id, action.Caption) <= cellWidth);
+        for (var index = 0; index < CaptureActions.Length; index++)
+        {
+            if (paired && index % 2 == 1)
+                ImGui.SameLine();
+            var (id, caption, kind, icon) = CaptureActions[index];
+            if (UiGui.Button(id, new Vector2(paired ? cellWidth : -1, 0), icon, CaptureCaption(id, caption)))
+                plugin.TogglePopupCapture(kind);
+            if (ImGui.IsItemHovered())
+                UiGui.SetTooltip(id);
+        }
+
+        ImGui.Separator();
+        var folderWidth = UiGui.ButtonWidth("Open Folder", MaterialIcon.Folder);
+        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0, ImGui.GetContentRegionAvail().X - folderWidth));
+        if (UiGui.Button("Open Folder", icon: MaterialIcon.Folder))
             plugin.PopupCaptureRecorder.OpenFolder();
     }
 
-    private void DrawCaptureButton(string label, PopupCaptureKind kind)
-    {
-        if (UiGui.Button(label, new Vector2(-1f, 0), kind switch { PopupCaptureKind.CoveringSelector => MaterialIcon.Person, PopupCaptureKind.FledglingSelector => MaterialIcon.Egg, PopupCaptureKind.Adoption => MaterialIcon.Home, _ => MaterialIcon.Play }))
-            plugin.TogglePopupCapture(kind);
-    }
+    private static string CaptureCaption(string id, string caption)
+        => UiText.Current.Culture.TwoLetterISOLanguageName == "en" ? caption : UiText.T(id);
+
+    private static float CaptureWidth(string id, string caption)
+        => MaterialText.Measure(CaptureCaption(id, caption)).X + 2 * ImGui.GetStyle().FramePadding.X
+            + 28 * MaterialTheme.Metrics.Scale;
 }
